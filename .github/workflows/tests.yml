@@ -29,7 +29,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install --extra-index-url https://download.pytorch.org/whl/cpu \
-              numpy pandas scikit-learn matplotlib seaborn lightgbm \
+              numpy pandas scikit-learn matplotlib lightgbm \
               torch mlflow pyarrow tqdm requests pytest
 
       - name: Lint imports (smoke check)

@@ -14,7 +14,7 @@ import mlflow
 import numpy as np
 import pandas as pd
 
-from .config import MLFLOW_EXPERIMENT, MLRUNS_DIR, RESULTS_DIR
+from .config import FIGURES_DIR, MLFLOW_EXPERIMENT, MLRUNS_DIR, TABLES_DIR
 from .data import TimeSeriesSplit, load_etth1, temporal_split
 from .evaluation import Metrics, compute_metrics
 from .models.base import BaseForecaster
@@ -60,12 +60,19 @@ def train_and_evaluate(
     run_name: Optional[str] = None,
     artifacts_dir: Optional[Path] = None,
     log_to_mlflow: bool = True,
+    tables_dir: Optional[Path] = None,
 ) -> TrainResult:
-    """Fit ``model`` on the train split and evaluate on val + test."""
+    """Fit ``model`` on the train split and evaluate on val + test.
+
+    Figures go to ``artifacts_dir``; the test predictions behind every metric
+    and p-value go to ``tables_dir``, with or without MLflow.
+    """
 
     run_name = run_name or model.name
-    artifacts_dir = artifacts_dir or RESULTS_DIR / "figures"
+    artifacts_dir = artifacts_dir or FIGURES_DIR
     artifacts_dir.mkdir(parents=True, exist_ok=True)
+    tables_dir = tables_dir or TABLES_DIR
+    tables_dir.mkdir(parents=True, exist_ok=True)
 
     fit_start = time.perf_counter()
     model.fit(splits.train, splits.val)
@@ -102,6 +109,12 @@ def train_and_evaluate(
         y_test_true, y_test_pred, model_name=model.name,
         output_path=artifacts_dir / f"residuals_{model.name}.png",
     )
+
+    preds_path = tables_dir / f"predictions_{model.name}.csv"
+    pd.DataFrame(
+        {"y_true": y_test_true.values, "y_pred": y_test_pred.values},
+        index=y_test_true.index,
+    ).to_csv(preds_path)
 
     extra: Dict[str, Any] = {
         "n_train": len(splits.train),
@@ -144,18 +157,12 @@ def train_and_evaluate(
             mlflow.log_artifact(str(scatter_plot), artifact_path="figures")
             mlflow.log_artifact(str(residual_plot), artifact_path="figures")
 
-            preds_path = artifacts_dir.parent / "tables" / f"predictions_{model.name}.csv"
-            preds_path.parent.mkdir(parents=True, exist_ok=True)
-            pd.DataFrame(
-                {"y_true": y_test_true.values, "y_pred": y_test_pred.values},
-                index=y_test_true.index,
-            ).to_csv(preds_path)
             mlflow.log_artifact(str(preds_path), artifact_path="predictions")
 
             if hasattr(model, "feature_importance"):
                 try:
                     importance_df = model.feature_importance()
-                    imp_path = artifacts_dir.parent / "tables" / f"feature_importance_{model.name}.csv"
+                    imp_path = tables_dir / f"feature_importance_{model.name}.csv"
                     importance_df.to_csv(imp_path, index=False)
                     mlflow.log_artifact(str(imp_path), artifact_path="feature_importance")
                 except Exception:  # pragma: no cover - best-effort logging

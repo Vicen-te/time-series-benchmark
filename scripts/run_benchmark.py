@@ -134,6 +134,7 @@ def main() -> int:
             run_name=name if horizon == 1 else f"{name}-h{horizon}",
             artifacts_dir=figures_dir,
             log_to_mlflow=not args.no_mlflow,
+            tables_dir=tables_dir,
         )
         print(
             f"  fit  : {result.fit_seconds:8.2f}s | "

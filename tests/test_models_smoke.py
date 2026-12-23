@@ -225,6 +225,31 @@ def test_chronos_requires_a_loaded_pipeline(synthetic_splits) -> None:
     with pytest.raises(RuntimeError):
         ChronosForecaster().predict(synthetic_splits.test)
 
+
+def test_predictions_are_saved_beside_the_tables_of_their_horizon(
+    synthetic_splits, tmp_path
+) -> None:
+    """The per-row predictions are the evidence behind each p-value.
+
+    They used to be derived from the figures path, so every horizon above 1
+    wrote to the same ``figures/tables`` folder and overwrote the previous one.
+    """
+
+    from src.train import train_and_evaluate
+
+    for horizon in (24, 96):
+        result = train_and_evaluate(
+            PersistenceForecaster(horizon=horizon),
+            synthetic_splits,
+            artifacts_dir=tmp_path / "figures" / f"h{horizon}",
+            tables_dir=tmp_path / "tables" / f"h{horizon}",
+            log_to_mlflow=False,
+        )
+        saved = pd.read_csv(tmp_path / "tables" / f"h{horizon}" / "predictions_persistence.csv")
+        assert np.allclose(saved["y_pred"], result.y_test_pred)
+    assert not (tmp_path / "figures" / "tables").exists()
+
+
 def test_build_model_propagates_the_horizon_to_every_model() -> None:
     """Every model the runner builds must forecast the horizon that was asked for.
 
