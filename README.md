@@ -161,7 +161,7 @@ time-series-benchmark/
 
 **Read the second row first.** `persistence` is not a model. It forecasts `OT[t]` as `OT[t-1]`, costs nothing to fit and nothing to run. Chronos comes out 1.1% ahead of it on RMSE and behind it on MAPE; the LSTM and LightGBM, both trained on 12 194 hours, are behind it on everything.
 
-**Read the p-value column second, because it is what the ranking is worth.** None of the three trained models is distinguishable from repeating the last reading, and the one that *is* distinguishable is distinguishably worse:
+**Read the p-value column second, because it is what the ranking is worth.** None of the three models is better than repeating the last reading by a distinguishable margin, and the only one that can be told apart from it, LightGBM, is worse:
 
 | pair | delta RMSE | DM | p | verdict |
 |:---|---:|---:|---:|:---|
@@ -200,7 +200,7 @@ Report the same four error columns without the naive row and without the p-value
 
 </details>
 
-<sub>Hardware: NVIDIA RTX 4070 Ti SUPER (CUDA). The same script runs on CPU; expect roughly 6-10x larger fit and predict times for LSTM and Chronos. The error ordering (chronos, persistence, lstm, lightgbm) is stable across hardware; the persistence row is deterministic and identical everywhere.</sub>
+<sub>Hardware: NVIDIA RTX 4070 Ti SUPER (CUDA). The same script runs on CPU; expect roughly 6-10x larger fit and predict times for LSTM and Chronos. The error ordering (chronos, persistence, lstm, lightgbm) is stable across hardware; the persistence row is deterministic and identical everywhere. The LSTM's p-value is not: the same seed gives RMSE 0.6690 and p = 0.079 against persistence on the GPU, and 0.6899 and p = 3e-7 (worse) on the CPU (`baseline_cpu.csv`). Unless a table says otherwise, every LSTM number here is a single seed.</sub>
 
 ### The horizon decides the answer
 
@@ -213,8 +213,8 @@ seeds run further out; those tables live beside the canonical ones, under
 | horizon | persistence RMSE | best model | its RMSE | p vs persistence | verdict |
 |---:|---:|:---|---:|---:|:---|
 | 1 h | 0.6589 | chronos | 0.6515 | 0.38 | **indistinguishable from doing nothing** |
-| 24 h | 2.2656 | lstm | **2.1203** | 0.018 | lstm is 6% better; nothing else is distinguishable from persistence |
-| 96 h | 4.0116 | lstm | **3.2610** | 5e-4 | lstm is 19% better; chronos is 9.5% better at the edge of significance (p = 0.047) |
+| 24 h | 2.2656 | lstm | **2.1203** | 0.018 | lstm is 6% better on this seed, 2% to 7% across six, [weak evidence](#how-far-the-24-h-and-96-h-verdicts-go); nothing else is distinguishable from persistence |
+| 96 h | 4.0116 | lstm | **3.2610** | 5e-4 | lstm is 19% better, but only 3% better than a 7-day mean (3.3518); chronos is 9.5% better at the edge of significance (p = 0.047) |
 
 Read per model rather than per horizon and the same table answers the only
 question that matters before buying a model: **at what point does training one
@@ -231,16 +231,52 @@ For horizons above one hour the Newey-West bandwidth is at least `h - 1` (23 at
 | **lightgbm** | **worse** -- 0.6909 vs 0.6589 (p = 0.011) | tie -- 2.4564 vs 2.2656 (p = 0.20) | tie -- 3.4368 vs 4.0116 (p = 0.066) |
 
 Different answers to "is this model worth it", from the same code, data and
-seeds. Only the LSTM is clearly ahead of doing nothing at both 24 and 96 hours.
+seeds. Only the LSTM is ahead of doing nothing at both 24 and 96 hours.
 Chronos, zero-shot, is level with persistence at one hour and 24 hours (at 24 h
 its RMSE is numerically 3% worse) and only edges ahead at 96 hours, with a
 p-value right at the 5% line, so it is not the winner at any horizon here.
+Chronos-Bolt was trained for up to 64 steps, so its 96-hour forecast is rolled
+out in two blocks, outside what the model was optimised for.
 LightGBM is actively harmful at one hour and never separates from persistence
 at 24 or 96 hours, even though its 96-hour RMSE is 14% lower. Nothing in the
 one-hour column would justify a training pipeline; at 96 hours the case for one
-rests on the LSTM alone. At 96 h persistence itself reaches R2 = -1.00 -- worse
+rests on the LSTM alone, and most of its margin is also there in a plain 7-day
+mean (see below). At 96 h persistence itself reaches R2 = -1.00 -- worse
 than predicting the mean, which is what a naive baseline is supposed to look
 like once the horizon is long enough to matter.
+
+#### How far the 24 h and 96 h verdicts go
+
+- **At 24 h the sign holds across seeds, the significance does not.** The LSTM was
+  retrained with six seeds (table below). It has a lower RMSE than persistence with
+  all six, by 2% to 7%, and the difference is significant in four of them. The 96 h
+  result is still seed 42 only, and every seed shares the same test window.
+- **Three models are compared with persistence at each horizon.** With a Holm
+  correction for those three tests, the LSTM's p-value at 24 h goes from 0.018 to
+  0.053, just over the 5% line. At 96 h it stays significant (0.0016), and the
+  Chronos edge does not (0.094).
+- **At 96 h persistence is a weak opponent.** The mean of the last 7 days
+  available at the forecast origin, with no model at all, scores RMSE 3.3518 on
+  the same 2 613 rows: ahead of LightGBM (3.4368) and Chronos (3.6300), and 3%
+  behind the LSTM. At 24 h the same mean scores 3.1383, worse than persistence,
+  so there the naive row is the right one to beat.
+
+| seed | LSTM RMSE at 24 h | vs persistence (2.2656) | p |
+|---:|---:|---:|---:|
+| 42 | 2.1203 | 6.4% better | 0.018 |
+| 0 | 2.1152 | 6.6% better | 0.011 |
+| 1 | 2.1147 | 6.7% better | 0.005 |
+| 2 | 2.1845 | 3.6% better | 0.18 |
+| 3 | 2.2191 | 2.1% better | 0.51 |
+| 4 | 2.1097 | 6.9% better | 0.007 |
+
+`python scripts/seed_sweep.py` repeats it and writes
+[`results/tables/h24/lstm_seeds.csv`](results/tables/h24/lstm_seeds.csv). The p-values are not
+corrected for testing six seeds.
+
+```bash
+python -c "import pandas as pd; s = pd.read_csv('data/raw/ETTh1.csv')['OT']; print([(h, round(((s - s.shift(h).rolling(168).mean())[-2613:] ** 2).mean() ** 0.5, 4)) for h in (24, 96)])"
+```
 
 An earlier version of this table showed Chronos halving the persistence error at
 24 h and cutting it by more than half at 96 h. That came from a bug in the
@@ -280,13 +316,13 @@ inertia the series has, not how good the models are.
 
 | Use case | Recommended | Why |
 |---|---|---|
-| Short horizon on a strongly autocorrelated series | **Persistence** | Free, exact and hard to beat. Establish this number before anything else: on ETTh1 at 1 hour no trained model here is distinguishable from it, and one is measurably worse. By 24 hours only the LSTM is ahead of it (p = 0.018), and at 96 hours it has the highest RMSE of the four. |
+| Short horizon on a strongly autocorrelated series | **Persistence** | Free, exact and hard to beat. Establish this number before anything else: on ETTh1 at 1 hour no trained model here is distinguishable from it, and one is measurably worse. By 24 hours only the LSTM is ahead of it (by 2% to 7% across six seeds, significant in four), and at 96 hours it has the highest RMSE of the four. |
 | Small/cold-start dataset, no time to train, no labels | **Chronos zero-shot** | Pre-trained on a wide corpus; works the moment you have a context window. No training infrastructure needed. On ETTh1 it is level with persistence at 1 h and 24 h and only just ahead at 96 h (p = 0.047), so treat it as a cheap starting point, not a winner. |
 | Long sequences with complex temporal dependencies, you have GPU + labels | **LSTM / Transformer** | Capacity to learn non-linear lag interactions and seasonal mixing the gradient booster cannot model with lag features alone. |
 | Rich tabular features (exogenous variables, calendar, weather, prices) and you need fast training and interpretability | **LightGBM** | Trains in seconds, exposes feature importance, easy to deploy. Strong on multivariate problems where lags are just one of many signals. |
 | Production scoring with very tight latency budgets | **LightGBM** | Two orders of magnitude faster than Chronos at inference (0.059 s vs 7.26 s over the same 2 613 rows). |
 
-In a real engagement the decision tree is rarely "which is the best model overall" -- it is "given my data volume, latency budget, training infrastructure and interpretability needs, **and how far ahead you have to see**, which family fits". The first row matters most, because the first question is whether a model is needed at all: on this series the measured answer is no at one hour; from 24 hours out only the LSTM clearly earns its place, and Chronos only just does at 96 hours.
+In a real engagement the decision tree is rarely "which is the best model overall" -- it is "given my data volume, latency budget, training infrastructure and interpretability needs, **and how far ahead you have to see**, which family fits". The first row matters most, because the first question is whether a model is needed at all: on this series the measured answer is no at one hour; at 24 hours only the LSTM is ahead, by 2% to 7% depending on the seed; and at 96 hours a 7-day mean already gets within 3% of it.
 
 ## Reproducing the benchmark
 
@@ -330,7 +366,7 @@ python scripts/run_benchmark.py --models persistence lightgbm   # a subset
 python scripts/run_benchmark.py --no-mlflow              # disable tracking
 ```
 
-The script prints a summary table, dumps `results/tables/benchmark_summary.{csv,md}`, generates every plot in `results/figures/` and logs four MLflow runs.
+The script prints a summary table, dumps `results/tables/benchmark_summary.{csv,md}`, generates every plot in `results/figures/` and logs four MLflow runs. The test predictions of each model are saved as `predictions_<model>.csv` next to the summary, so the metrics and p-values can be recomputed. Running a subset overwrites the summary with that subset.
 
 ### 5. Browse experiments in MLflow
 
@@ -485,7 +521,7 @@ The standing numbers are worth reading once:
 
 25 of 33 inputs land in the significant band. The 8 that do not are exactly the intra-day and intra-week clock features -- `hour`, `dayofweek`, `is_weekend`, `day` and their cyclical encodings -- which repeat identically in any window. Everything that depends on the level of `OT`, or on where in the year the window sits, is out of distribution at test time: the split cuts a two-year series so that training sees July 2016 to November 2017 and the test window is March to June 2018.
 
-That is worth holding next to the results table. The trained models are asked to apply structure learned on one temperature regime to another, while persistence carries no level information at all and is therefore immune to the shift. It is consistent with two of the three trained models failing to beat it, and it is the first thing I would attack -- a rolling-origin evaluation instead of a single cut -- before concluding anything about the model families.
+That is worth holding next to the results table. The trained models are asked to apply structure learned on one temperature regime to another, while persistence carries no level information at all and is therefore immune to the shift. It is consistent with both trained models failing to beat it at one hour, and it is the first thing I would attack -- a rolling-origin evaluation instead of a single cut -- before concluding anything about the model families.
 
 ## Tests
 
@@ -548,6 +584,7 @@ tests/test_models_smoke.py::test_chronos_context_ends_at_the_forecast_origin[24]
 tests/test_models_smoke.py::test_chronos_context_ends_at_the_forecast_origin[96]           PASSED
 tests/test_models_smoke.py::test_chronos_without_context_cannot_score_the_earliest_rows    PASSED
 tests/test_models_smoke.py::test_chronos_requires_a_loaded_pipeline                        PASSED
+tests/test_models_smoke.py::test_predictions_are_saved_beside_the_tables_of_their_horizon  PASSED
 tests/test_models_smoke.py::test_build_model_propagates_the_horizon_to_every_model         PASSED
 tests/test_quality_gate.py::test_identical_run_passes                                      PASSED
 tests/test_quality_gate.py::test_improvement_passes                                        PASSED
@@ -576,7 +613,7 @@ tests/test_significance.py::test_p_values_against_a_reference                   
 tests/test_significance.py::test_pairwise_uses_only_shared_rows                            PASSED
 tests/test_significance.py::test_markdown_puts_the_strongest_evidence_first                PASSED
 
-81 passed
+82 passed
 ```
 
 The key tests (the ones I would point a reviewer at):
@@ -597,7 +634,7 @@ The key tests (the ones I would point a reviewer at):
 - **Univariate forecasting only.** ETTh1 has six exogenous load columns (`HUFL`, `HULL`, ...). Adding them to LightGBM is a one-line change in `features.py`; for LSTM it needs a wider input projection; for Chronos it would need a multivariate variant.
 - **A single test window, and the conclusions are the width of the error bars.** Everything above rests on one 2 613-row cut, and the drift numbers show that cut lands in a different regime from the training data. A rolling-origin evaluation -- several successive train/test folds walked forward through the series -- would turn each of these single numbers into a distribution and is the first thing I would add. It could plausibly move a p-value across 0.05 in either direction.
 - **Three horizons, one test window.** 1, 24 and 96 hours are measured (`--horizon`), which is what turned "nothing beats the baseline" into "nothing beats it at one hour". They still share the single test cut above, so the horizon sweep inherits its regime shift; a rolling-origin evaluation would have to be run per horizon, not once.
-- **No hyperparameter sweep.** All three trained models use sensible defaults from `src/config.py`. An Optuna-based sweep for LightGBM is the obvious quick win; for LSTM the Weights & Biases sweep machinery used in the sibling vision project would slot straight in. Given how narrow the margins are against persistence, tuning could plausibly change the ordering.
+- **No hyperparameter sweep.** All three models use sensible defaults from `src/config.py`. An Optuna-based sweep for LightGBM is the obvious quick win; for LSTM the Weights & Biases sweep machinery used in the sibling vision project would slot straight in. Given how narrow the margins are against persistence, tuning could plausibly change the ordering.
 
 ## Reference
 
